@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>高機能ガンチャート 2.9 (編集・削除対応版)</title>
+    <style>
+        :root { --sidebar-width: 160px; --border: 1px solid #dee2e6; }
+        body { font-family: sans-serif; margin: 0; padding: 20px; background: #f8f9fa; }
+        
+        .control-panel { display: flex; gap: 10px; margin-bottom: 20px; padding: 15px; background: white; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .gantt-outer { width: 100%; overflow: auto; max-height: 80vh; border: var(--border); background: white; }
+        table { border-collapse: separate; border-spacing: 0; }
+        th, td { border-right: var(--border); border-bottom: var(--border); padding: 8px; min-width: 80px; height: 50px; text-align: center; background: white; }
+
+        /* 固定列 */
+        thead th { position: sticky; top: 0; z-index: 10; background: #eee; }
+        .sticky-col1 { position: sticky; left: 0; z-index: 20; min-width: var(--sidebar-width); background: #f1f3f5 !important; }
+        .sticky-col2 { position: sticky; left: var(--sidebar-width); z-index: 20; min-width: var(--sidebar-width); background: #f1f3f5 !important; }
+        thead th.sticky-col1, thead th.sticky-col2 { z-index: 30; }
+
+        /* 操作ボタン */
+        .btn-sm { font-size: 10px; padding: 2px 4px; cursor: pointer; border: none; border-radius: 3px; margin: 2px; }
+        .add-btn { background: #3498db; color: white; }
+        .edit-btn { background: #f1c40f; color: #333; }
+        .del-btn { background: #e74c3c; color: white; }
+        
+        /* タスクバー */
+        .task-container { position: relative; padding: 0 !important; }
+        .task-bar { position: absolute; top: 10px; height: 30px; background: #3498db; color: white; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 11px; z-index: 5; white-space: nowrap; }
+
+        /* モーダル */
+        .modal { display: none; position: fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:1000; align-items:center; justify-content:center; }
+        .modal-content { background:white; padding:20px; border-radius:8px; width:400px; }
+        input, select { width:100%; padding:8px; margin: 5px 0 15px 0; box-sizing:border-box; }
+        .btn-group { display: flex; gap: 10px; }
+        button { flex: 1; padding: 10px; cursor: pointer; border: none; border-radius: 4px; }
+    </style>
+</head>
+<body>
+
+    <div class="control-panel">
+        <button onclick="addLargeCat()" style="background:#3498db; color:white; padding:10px; border-radius:4px; border:none; cursor:pointer;">+ 大項目を追加</button>
+        <button onclick="openTaskModal()" style="background:#2ecc71; color:white; padding:10px; border-radius:4px; border:none; cursor:pointer;">+ タスクを登録</button>
+    </div>
+
+    <div class="gantt-outer">
+        <table>
+            <thead>
+                <tr id="header-row"><th class="sticky-col1">大項目</th><th class="sticky-col2">小項目</th></tr>
+            </thead>
+            <tbody id="gantt-body"></tbody>
+        </table>
+    </div>
+
+    <div id="taskModal" class="modal">
+        <div class="modal-content">
+            <h3>タスク登録</h3>
+            <label>タスク名</label><input type="text" id="taskName">
+            <label>大項目</label><select id="largeSelect" onchange="syncSubSelect()"></select>
+            <label>小項目</label><select id="subSelect"></select>
+            <label>開始日</label><input type="date" id="startDate">
+            <label>終了日</label><input type="date" id="endDate">
+            <div class="btn-group">
+                <button style="background:#2ecc71; color:white;" onclick="saveTask()">保存</button>
+                <button style="background:#95a5a6; color:white;" onclick="closeModal()">閉じる</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let categories = [{ name: "プロジェクトA", subs: ["フェーズ1"] }];
+        let tasks = [];
+
+        // --- カテゴリ操作 ---
+        function addLargeCat() {
+            const name = prompt("新しい大項目名:");
+            if(name) { categories.push({name: name, subs: ["新規小項目"]}); render(); }
+        }
+
+        function addSubCat(largeName) {
+            const name = prompt(`${largeName} に追加する小項目名:`);
+            if(name) {
+                const cat = categories.find(c => c.name === largeName);
+                if(cat) cat.subs.push(name);
+                render();
+            }
+        }
+
+        function editLargeCat(oldName) {
+            const newName = prompt("大項目名を変更:", oldName);
+            if(newName && newName !== oldName) {
+                const cat = categories.find(c => c.name === oldName);
+                if(cat) cat.name = newName;
+                tasks.forEach(t => { if(t.large === oldName) t.large = newName; });
+                render();
+            }
+        }
+
+        function deleteLargeCat(name) {
+            if(confirm(`大項目「${name}」と、それに含まれる全てのタスクを削除しますか？`)) {
+                categories = categories.filter(c => c.name !== name);
+                tasks = tasks.filter(t => t.large !== name);
+                render();
+            }
+        }
+
+        function editSubCat(largeName, oldSub) {
+            const newSub = prompt("小項目名を変更:", oldSub);
+            if(newSub && newSub !== oldSub) {
+                const cat = categories.find(c => c.name === largeName);
+                if(cat) {
+                    const idx = cat.subs.indexOf(oldSub);
+                    if(idx !== -1) cat.subs[idx] = newSub;
+                }
+                tasks.forEach(t => { if(t.large === largeName && t.sub === oldSub) t.sub = newSub; });
+                render();
+            }
+        }
+
+        function deleteSubCat(largeName, subName) {
+            if(confirm(`小項目「${subName}」を削除しますか？`)) {
+                const cat = categories.find(c => c.name === largeName);
+                if(cat) cat.subs = cat.subs.filter(s => s !== subName);
+                tasks = tasks.filter(t => !(t.large === largeName && t.sub === subName));
+                render();
+            }
+        }
+
+        // --- タスク操作 ---
+        function openTaskModal() {
+            const lSel = document.getElementById('largeSelect');
+            lSel.innerHTML = categories.map(c => `<option value="${c.name}">${c.name}</option>`).join('');
+            syncSubSelect();
+            document.getElementById('taskModal').style.display = 'flex';
+        }
+
+        function syncSubSelect() {
+            const lName = document.getElementById('largeSelect').value;
+            const sSel = document.getElementById('subSelect');
+            const cat = categories.find(c => c.name === lName);
+            sSel.innerHTML = cat ? cat.subs.map(s => `<option value="${s}">${s}</option>`).join('') : '';
+        }
+
+        function closeModal() { document.getElementById('taskModal').style.display = 'none'; }
+
+        function saveTask() {
+            const t = {
+                name: document.getElementById('taskName').value,
+                large: document.getElementById('largeSelect').value,
+                sub: document.getElementById('subSelect').value,
+                start: document.getElementById('startDate').value,
+                end: document.getElementById('endDate').value
+            };
+            if(!t.name || !t.start || !t.end) return alert("入力漏れがあります");
+            tasks.push(t);
+            closeModal();
+            render();
+        }
+
+        function render() {
+            const body = document.getElementById('gantt-body');
+            const hRow = document.getElementById('header-row');
+
+            let min = new Date(); let max = new Date();
+            max.setDate(max.getDate() + 30);
+            tasks.forEach(t => {
+                const s = new Date(t.start); const e = new Date(t.end);
+                if(s < min) min = new Date(s); if(e > max) max = new Date(e);
+            });
+            min.setDate(min.getDate() - 2); max.setDate(max.getDate() + 5);
+            const days = Math.ceil((max - min) / 86400000);
+
+            hRow.innerHTML = '<th class="sticky-col1">大項目</th><th class="sticky-col2">小項目</th>';
+            for(let i=0; i<days; i++) {
+                const d = new Date(min); d.setDate(d.getDate() + i);
+                const th = document.createElement('th');
+                th.textContent = `${d.getMonth()+1}/${d.getDate()}`;
+                hRow.appendChild(th);
+            }
+
+            body.innerHTML = '';
+            categories.forEach(cat => {
+                cat.subs.forEach((sub, idx) => {
+                    const tr = document.createElement('tr');
+                    if(idx === 0) {
+                        const td = document.createElement('td');
+                        td.className = 'sticky-col1'; td.rowSpan = cat.subs.length;
+                        td.innerHTML = `
+                            <div style="font-weight:bold;">${cat.name}</div>
+                            <button class="btn-sm add-btn" onclick="addSubCat('${cat.name}')">+小</button>
+                            <button class="btn-sm edit-btn" onclick="editLargeCat('${cat.name}')">編</button>
+                            <button class="btn-sm del-btn" onclick="deleteLargeCat('${cat.name}')">削</button>
+                        `;
+                        tr.appendChild(td);
+                    }
+                    const tdS = document.createElement('td');
+                    tdS.className = 'sticky-col2';
+                    tdS.innerHTML = `
+                        <div>${sub}</div>
+                        <button class="btn-sm edit-btn" onclick="editSubCat('${cat.name}', '${sub}')">編</button>
+                        <button class="btn-sm del-btn" onclick="deleteSubCat('${cat.name}', '${sub}')">削</button>
+                    `;
+                    tr.appendChild(tdS);
+
+                    for(let i=0; i<days; i++) {
+                        const td = document.createElement('td'); td.className = 'task-container';
+                        const cur = new Date(min); cur.setDate(cur.getDate() + i);
+                        const curS = cur.toISOString().split('T')[0];
+                        tasks.filter(t => t.large === cat.name && t.sub === sub && t.start === curS).forEach(t => {
+                            const bar = document.createElement('div');
+                            bar.className = 'task-bar';
+                            const dur = Math.ceil((new Date(t.end) - new Date(t.start)) / 86400000) + 1;
+                            bar.style.width = `calc(${dur * 100}% + ${dur}px)`;
+                            bar.textContent = t.name;
+                            td.appendChild(bar);
+                        });
+                        tr.appendChild(td);
+                    }
+                    body.appendChild(tr);
+                });
+            });
+        }
+        render();
+    </script>
+</body>
+</html>
